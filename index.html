@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Paw Tag VR – Movement Prototype</title>
+<meta name="claude:search" content="A VR-only WebXR cat tag game prototype for Meta Quest 2, inspired by Gorilla Tag. You swing your real arms to push your cat paws off the ground and walls, with light arm-swing locomotion and easy wall running, in a small obstacle course with cat characters.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{box-sizing:border-box;--bg:#2a1f3d;--fg:#fff;--accent:#ff9a3c;--muted:#d9cdee;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1b1329}}
+:root[data-theme="dark"]{--bg:#1b1329}
+html,body{height:100%;margin:0;background:#8fd3ff;overflow:hidden;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--fg)}
+canvas{display:block;width:100%;height:100%}
+#ov{position:fixed;left:50%;bottom:8%;transform:translateX(-50%);width:min(92vw,440px);background:var(--bg);border-radius:18px;padding:22px;box-sizing:border-box;text-align:center;line-height:1.45}
+#ov[hidden]{display:none}
+h1{margin:0 0 6px;font-size:28px}
+p{margin:6px 0;color:var(--muted);font-size:15px}
+#enter{margin-top:12px;background:var(--accent);color:#2a1500;border:0;border-radius:14px;padding:16px 36px;font-size:20px;font-weight:700}
+#enter:disabled{opacity:.45}
+#msg{min-height:1.4em;font-size:14px;color:#ffd0a0}
+</style>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#2a1f3d">
+<link rel="icon" href="icon-192.png">
+</head>
+<body>
+<div id="ov">
+  <h1>Paw Tag VR</h1>
+  <p>Built for Meta Quest 2 with Touch controllers. Swing your arms to push off the ground and walls.</p>
+  <button id="enter" disabled>Checking for VR…</button>
+  <p id="msg"></p>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const T=THREE;
+const R=0.3,BODY_DY=0.35,PR=0.12,GAIN=1.3,MAXP=9.5,G=9,HEAD_H=0.8;
+const renderer=new T.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(1);renderer.xr.enabled=true;
+document.body.prepend(renderer.domElement);
+const scene=new T.Scene();scene.background=new T.Color(0x8fd3ff);scene.fog=new T.Fog(0x8fd3ff,30,100);
+const cam=new T.PerspectiveCamera(70,1,0.05,200);
+const rig=new T.Group();rig.add(cam);scene.add(rig);
+cam.position.set(0,1.6,0);rig.position.set(0,0,8);
+scene.add(new T.HemisphereLight(0xffffff,0x6b8e5a,0.95));
+const sun=new T.DirectionalLight(0xfff2d0,0.7);sun.position.set(20,40,10);scene.add(sun);
+
+// ---------- level ----------
+const boxes=[];
+function addBox(x,y,z,w,h,d,c){
+  const m=new T.Mesh(new T.BoxGeometry(w,h,d),new T.MeshLambertMaterial({color:c}));
+  m.position.set(x,y+h/2,z);scene.add(m);
+  boxes.push({min:new T.Vector3(x-w/2,y,z-d/2),max:new T.Vector3(x+w/2,y+h,z+d/2)});
+}
+addBox(0,-1,0,160,1,160,0x6fbf73);
+const grid=new T.GridHelper(160,80,0x4f9a55,0x58a85e);grid.position.y=0.01;scene.add(grid);
+addBox(-12,0,-12,1,9,40,0xe58aa8);addBox(-8,0,-12,1,9,40,0x8aa8e5);
+for(let i=0;i<7;i++)addBox(12+(i%2)*3,0,-2-i*5,3.5,1.4*(i+1),3.5,[0xf2c96b,0xf2a46b,0xd98cf2][i%3]);
+for(let i=0;i<14;i++){const a=i*2.4,r=14+(i%4)*4;addBox(Math.cos(a)*r+4,0,-34+Math.sin(a)*r,1.6,6+(i%5)*2,1.6,0xb48cf2);}
+addBox(0,0,-34,6,16,6,0xf2d36b);addBox(0,16,-34,9,1,9,0xf29a6b);
+addBox(-3,0,-2,5,1.2,0.8,0xffffff);addBox(5,0,4,0.8,3,6,0xffc4d6);
+
+// start sign
+(function(){
+  const c=document.createElement('canvas');c.width=640;c.height=400;const x=c.getContext('2d');
+  x.fillStyle='#2a1f3d';x.fillRect(0,0,640,400);x.fillStyle='#ff9a3c';x.font='bold 58px sans-serif';x.textAlign='center';x.fillText('PAW TAG',320,80);
+  x.fillStyle='#fff';x.font='30px sans-serif';
+  ['Swing your arms down and back','to push off the ground.','Slap walls to cling and run along them.','Right stick: turn   A / B / X / Y: respawn','Settings: poke the computer screen.'].forEach((t,i)=>x.fillText(t,320,150+i*52));
+  const m=new T.Mesh(new T.PlaneGeometry(1.6,1),new T.MeshBasicMaterial({map:new T.CanvasTexture(c)}));
+  m.position.set(0,1.1,5);scene.add(m);
+})();
+
+// ---------- settings computer ----------
+const settings={snap:true,respawn:true,haptics:true};
+try{Object.assign(settings,JSON.parse(localStorage.getItem('pawtag-settings')||'{}'))}catch(_){}
+addBox(-2.5,0,5,1.6,0.45,0.5,0x8a6a4a);
+const frameM=new T.Mesh(new T.BoxGeometry(1.4,1.1,0.06),new T.MeshLambertMaterial({color:0x222233}));
+frameM.position.set(-2.5,1.1,4.87);scene.add(frameM);
+const scrCv=document.createElement('canvas');scrCv.width=640;scrCv.height=480;
+const scrTex=new T.CanvasTexture(scrCv);
+const scr=new T.Mesh(new T.PlaneGeometry(1.28,.96),new T.MeshBasicMaterial({map:scrTex}));
+scr.position.set(-2.5,1.1,4.905);scene.add(scr);
+const ROWS=[['snap','Snap turning',110],['respawn','Respawn buttons',220],['haptics','Haptic feedback',330]];
+function drawScreen(){
+  const x=scrCv.getContext('2d');
+  x.fillStyle='#1d1630';x.fillRect(0,0,640,480);
+  x.fillStyle='#ff9a3c';x.font='bold 44px sans-serif';x.textAlign='center';x.fillText('Settings',320,68);
+  ROWS.forEach(([k,label,y])=>{
+    x.fillStyle='#2e2447';x.fillRect(30,y,580,90);
+    x.fillStyle='#fff';x.font='32px sans-serif';x.textAlign='left';x.fillText(label,56,y+57);
+    x.fillStyle=settings[k]?'#5fd38d':'#6b6580';x.fillRect(440,y+15,150,60);
+    x.fillStyle='#10091c';x.font='bold 30px sans-serif';x.textAlign='center';x.fillText(settings[k]?'ON':'OFF',515,y+57);
+  });
+  x.fillStyle='#bfb2d9';x.font='22px sans-serif';x.textAlign='center';x.fillText('Poke a row with a paw to change it',320,460);
+  scrTex.needsUpdate=true;
+}
+drawScreen();
+let pokeCd=0;
+function pokeScreen(wp,c){
+  if(pokeCd>0)return;
+  const l=scr.worldToLocal(wp.clone());
+  if(l.z<-0.02||l.z>0.12||Math.abs(l.x)>0.64||Math.abs(l.y)>0.48)return;
+  const py=(0.48-l.y)/0.96*480;
+  const r=ROWS.find(r=>py>=r[2]&&py<r[2]+90);if(!r)return;
+  settings[r[0]]=!settings[r[0]];pokeCd=0.5;drawScreen();
+  try{localStorage.setItem('pawtag-settings',JSON.stringify(settings))}catch(_){}
+  pulse(c,0.6,60);
+}
+
+// ---------- cats ----------
+function makeCat(col){
+  const g=new T.Group(),f=new T.MeshLambertMaterial({color:col}),pk=new T.MeshLambertMaterial({color:0xff9ebb}),k=new T.MeshBasicMaterial({color:0x222222});
+  const sph=new T.SphereGeometry(1,14,10),cone=new T.ConeGeometry(.09,.2,4),cyl=new T.CylinderGeometry(.06,.05,.4,6);
+  const S=(geo,mat,x,y,z,sx=1,sy=1,sz=1,parent=g)=>{const m=new T.Mesh(geo,mat);m.position.set(x,y,z);m.scale.set(sx,sy,sz);parent.add(m);return m};
+  S(sph,f,0,.5,0,.28,.26,.5);S(sph,f,0,.72,-.5,.24,.22,.22);
+  for(const s of[-1,1]){S(cone,f,s*.14,.93,-.5);S(sph,k,s*.09,.76,-.7,.035,.045,.02);S(cyl,f,s*.14,.2,-.3);S(cyl,f,s*.14,.2,.3);S(sph,pk,s*.14,.02,-.33,.06,.03,.08)}
+  S(sph,pk,0,.7,-.72,.03,.025,.02);
+  const tail=new T.Group();tail.position.set(0,.6,.45);g.add(tail);
+  for(let i=0;i<6;i++)S(sph,f,0,i*.09,i*.03+Math.sin(i*.5)*.03,.06,.06,.06,tail);
+  g.userData.tail=tail;g.scale.setScalar(1.4);scene.add(g);return g;
+}
+const npcs=[[0xff9a3c,-4,0,-6],[0x555566,14,1.4,-7],[0xffffff,-10,0,-20],[0xc98a5a,0,17,-34],[0xe0a8ff,18,0,6]].map(([c,x,y,z])=>{const m=makeCat(c);m.position.set(x,y,z);return m});
+
+// ---------- player / paws ----------
+const v=new T.Vector3();
+let wallT=0,needSpawn=false,respawnLock=false,snapLock=false,headLocal=new T.Vector3(0,1.6,0);
+const furMat=new T.MeshLambertMaterial({color:0xff9a3c}),padMat=new T.MeshLambertMaterial({color:0xff9ebb});
+const ctrls=[0,1].map(i=>{
+  const c=renderer.xr.getController(i);rig.add(c);
+  const g=new T.Group();g.visible=false;
+  const fur=new T.Mesh(new T.SphereGeometry(1,12,10),furMat);fur.scale.set(.09,.08,.13);g.add(fur);
+  const pad=new T.Mesh(new T.SphereGeometry(1,10,8),padMat);pad.scale.set(.06,.03,.07);pad.position.set(0,-.06,-.02);g.add(pad);
+  scene.add(g);
+  const gl=new T.CylinderGeometry(.04,.05,1,6);gl.rotateX(Math.PI/2);gl.translate(0,0,.5);
+  const arm=new T.Mesh(gl,furMat);arm.visible=false;scene.add(arm);
+  c.userData={g,arm,src:null,s:1,prev:null,wp:new T.Vector3(),inHit:false};
+  c.addEventListener('connected',e=>{c.userData.src=e.data;c.userData.s=e.data.handedness==='left'?-1:1;c.userData.prev=null;g.visible=arm.visible=true});
+  c.addEventListener('disconnected',()=>{c.userData.src=null;g.visible=arm.visible=false});
+  return c;
+});
+function pawHit(pt){
+  for(const b of boxes){
+    const x0=b.min.x-PR,x1=b.max.x+PR,y0=b.min.y-PR,y1=b.max.y+PR,z0=b.min.z-PR,z1=b.max.z+PR;
+    if(pt.x<x0||pt.x>x1||pt.y<y0||pt.y>y1||pt.z<z0||pt.z>z1)continue;
+    const c=[[pt.x-x0,-1,0,0],[x1-pt.x,1,0,0],[pt.y-y0,0,-1,0],[y1-pt.y,0,1,0],[pt.z-z0,0,0,-1],[z1-pt.z,0,0,1]].sort((a,b)=>a[0]-b[0])[0];
+    const n=new T.Vector3(c[1],c[2],c[3]);
+    return{n,pos:pt.clone().addScaledVector(n,c[0])};
+  }
+  return null;
+}
+function collideBody(c){
+  let ground=false;
+  for(const b of boxes){
+    const q=new T.Vector3(Math.max(b.min.x,Math.min(c.x,b.max.x)),Math.max(b.min.y,Math.min(c.y,b.max.y)),Math.max(b.min.z,Math.min(c.z,b.max.z)));
+    const d=c.clone().sub(q),l2=d.lengthSq();
+    if(l2<R*R&&l2>1e-8){
+      const l=Math.sqrt(l2);d.divideScalar(l);rig.position.addScaledVector(d,R-l);c.addScaledVector(d,R-l);
+      const vn=v.dot(d);if(vn<0)v.addScaledVector(d,-vn);
+      if(d.y>0.6)ground=true;
+    }
+  }
+  return ground;
+}
+function spawn(){
+  rig.rotation.set(0,0,0);rig.position.set(0,HEAD_H-headLocal.y,8);v.set(0,0,0);
+}
+function pulse(c,s,ms){
+  if(!settings.haptics)return;
+  try{const a=c.userData.src&&c.userData.src.gamepad&&c.userData.src.gamepad.hapticActuators;if(a&&a[0])a[0].pulse(s,ms)}catch(_){}
+}
+
+// ---------- loop ----------
+function inputs(){
+  let rs=false;
+  for(const c of ctrls){
+    const gp=c.userData.src&&c.userData.src.gamepad;if(!gp)continue;
+    if(settings.respawn&&(gp.buttons[4]&&gp.buttons[4].pressed||gp.buttons[5]&&gp.buttons[5].pressed))rs=true;
+    if(settings.snap&&c.userData.s===1&&gp.axes.length>=4){
+      const ax=gp.axes[2];
+      if(Math.abs(ax)>0.7&&!snapLock){
+        snapLock=true;
+        const w0=headLocal.clone().applyQuaternion(rig.quaternion);
+        rig.rotation.y+=-Math.sign(ax)*Math.PI/6;
+        const w1=headLocal.clone().applyQuaternion(rig.quaternion);
+        rig.position.x+=w0.x-w1.x;rig.position.z+=w0.z-w1.z;
+      }else if(Math.abs(ax)<0.3)snapLock=false;
+    }
+  }
+  if(rs&&!respawnLock)spawn();respawnLock=rs;
+}
+function step(dt){
+  headLocal=rig.worldToLocal(cam.getWorldPosition(new T.Vector3()));
+  if(needSpawn){spawn();needSpawn=false;return}
+  inputs();
+  const rq=rig.quaternion;let touching=false;
+  for(const c of ctrls){
+    const u=c.userData;if(!u.src)continue;
+    const loc=c.position.clone();
+    const rel=u.prev?loc.clone().sub(u.prev).applyQuaternion(rq).divideScalar(dt):new T.Vector3();
+    u.prev=loc;
+    if(rel.length()>25)rel.set(0,0,0);
+    const wp=loc.clone().applyQuaternion(rq).add(rig.position);
+    const hit=pawHit(wp);
+    if(hit){
+      touching=true;
+      const disp=hit.pos.clone().sub(wp);if(disp.length()>0.25)disp.setLength(0.25);
+      rig.position.add(disp);wp.add(disp);
+      const vn=v.dot(hit.n);if(vn<0)v.addScaledVector(hit.n,-vn);
+      const tg=rel.multiplyScalar(-GAIN),d=tg.dot(hit.n);
+      if(d<0)tg.addScaledVector(hit.n,-d);
+      const L=Math.min(tg.length(),MAXP);
+      if(L>0.6){
+        tg.setLength(L);const dir=tg.clone().divideScalar(L),along=v.dot(dir);
+        if(along<L)v.addScaledVector(dir,(L-along)*(1-Math.exp(-30*dt)));
+      }
+      if(Math.abs(hit.n.y)<0.5)wallT=0.5;
+      if(!u.inHit)pulse(c,Math.min(1,0.3+L/10),40);
+      u.inHit=true;
+    }else u.inHit=false;
+    u.wp.copy(wp);pokeScreen(wp,c);
+  }
+  const off=headLocal.clone().applyQuaternion(rq);off.y-=BODY_DY;
+  const sub=2,h=dt/sub;let grounded=false;
+  for(let i=0;i<sub;i++){
+    v.y-=G*(wallT>0?0.3:1)*h;
+    rig.position.addScaledVector(v,h);
+    if(collideBody(rig.position.clone().add(off)))grounded=true;
+  }
+  if(grounded&&!touching){const f=Math.exp(-4*dt);v.x*=f;v.z*=f}
+  v.multiplyScalar(Math.exp(-0.04*dt));
+  if(v.length()>16)v.setLength(16);
+  wallT-=dt;pokeCd-=dt;
+  if(rig.position.y<-25)spawn();
+}
+function draw(){
+  const head=cam.getWorldPosition(new T.Vector3());
+  const e=new T.Euler().setFromQuaternion(cam.getWorldQuaternion(new T.Quaternion()),'YXZ');
+  const qy=new T.Quaternion().setFromEuler(new T.Euler(0,e.y,0));
+  for(const c of ctrls){
+    const u=c.userData;if(!u.src)continue;
+    u.g.position.copy(u.wp);
+    u.g.quaternion.copy(rig.quaternion).multiply(c.quaternion);
+    const sh=new T.Vector3(u.s*.22,-.3,0).applyQuaternion(qy).add(head);
+    u.arm.position.copy(sh);u.arm.lookAt(u.wp);u.arm.scale.set(1,1,sh.distanceTo(u.wp));
+  }
+  const tm=performance.now()/1000;
+  npcs.forEach((n,i)=>{
+    n.rotation.y=Math.atan2(-(head.x-n.position.x),-(head.z-n.position.z));
+    n.userData.tail.rotation.z=Math.sin(tm*3+i)*.4;
+  });
+}
+const clock=new T.Clock();
+function frame(){
+  const dt=Math.min(clock.getDelta(),0.033);
+  if(renderer.xr.isPresenting){if(dt>0)step(dt);draw()}
+  renderer.render(scene,cam);
+}
+renderer.setAnimationLoop(frame);
+function resize(){if(renderer.xr.isPresenting)return;renderer.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}
+addEventListener('resize',resize);resize();
+
+// ---------- VR entry ----------
+const btn=document.getElementById('enter'),msg=document.getElementById('msg'),ov=document.getElementById('ov');
+if(navigator.xr){
+  navigator.xr.isSessionSupported('immersive-vr').then(ok=>{
+    btn.textContent=ok?'Enter VR':'VR not available';btn.disabled=!ok;
+    if(!ok)msg.textContent='Open this page in the Meta Quest Browser.';
+  }).catch(()=>{btn.textContent='VR not available';msg.textContent='Open this page in the Meta Quest Browser.'});
+}else{btn.textContent='VR not available';msg.textContent='Open this page in the Meta Quest Browser.'}
+btn.addEventListener('click',async()=>{
+  try{
+    const s=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor','bounded-floor']});
+    renderer.xr.setReferenceSpaceType('local-floor');
+    await renderer.xr.setSession(s);
+    needSpawn=true;ov.hidden=true;
+    s.addEventListener('end',()=>{ov.hidden=false;rig.rotation.set(0,0,0);rig.position.set(0,0,8);cam.position.set(0,1.6,0);resize()});
+  }catch(err){msg.textContent='Could not start VR: '+err.message+'. If this page is embedded, open it directly in the Quest Browser.'}
+});
+if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
+</script>
+</body>
+</html>
