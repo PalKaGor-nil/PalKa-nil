@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "com.palkagor.pawtag",
+        "sha256_cert_fingerprints": ["64:C3:49:F3:15:E0:D1:29:E0:32:EF:30:FC:25:26:D3:86:A1:3B:12:07:90:CF:ED:71:C7:81:25:B6:E2:C1:4A"]
+      }
+    }]
